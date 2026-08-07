@@ -125,11 +125,17 @@ export default function AdjustmentsTab() {
     }
   }
 
-  function exportCSV(type: 'evaluations' | 'summary') {
+  function exportCSV(type: 'evaluations' | 'summary' | 'adjustment') {
     const defaultYm = selectedYearMonth || new Date().toISOString().slice(0, 7)
     const yearMonth = prompt('エクスポートする年月を入力してください（例: 2026-01）', defaultYm)
     if (!yearMonth) return
-    window.location.href = `/api/admin/export-${type === 'evaluations' ? 'csv' : 'summary-csv'}?year_month=${yearMonth}`
+    const path =
+      type === 'evaluations'
+        ? 'export-csv'
+        : type === 'summary'
+          ? 'export-summary-csv'
+          : 'export-adjustment-csv'
+    window.location.href = `/api/admin/${path}?year_month=${yearMonth}`
   }
 
   async function runNormalizeTeamScores(yearMonth: string, silent = false) {
@@ -269,6 +275,13 @@ export default function AdjustmentsTab() {
               className="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg"
             >
               <i className="fas fa-chart-bar mr-2"></i>集計結果CSV出力
+            </button>
+            <button
+              onClick={() => exportCSV('adjustment')}
+              className="bg-orange-500 hover:bg-orange-600 text-white font-bold py-2 px-4 rounded-lg"
+              title="全項目合計でチーム平均・全員平均・被評価者平均・差・調整後平均を出力"
+            >
+              <i className="fas fa-balance-scale mr-2"></i>調整内容CSV出力
             </button>
           </div>
         </div>
