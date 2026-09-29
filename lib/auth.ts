@@ -10,14 +10,14 @@ export interface SessionUser {
 }
 
 // アイドルタイムアウト（最後の操作からこの時間を超えると自動ログアウト）
-export const IDLE_TIMEOUT_MS = 30 * 60 * 1000 // 30分
+export const IDLE_TIMEOUT_MS = 60 * 60 * 1000 // 60分
 
 /**
  * セッション Cookie からユーザー ID を読み取り、その時点での最新のユーザー情報を
  * DB から取得して返す。チーム異動やロール変更が即時に反映されるようにするためで、
  * Cookie にキャッシュされた team / role を信用しない設計に変更している。
  *
- * あわせて、Cookie 内の最終操作時刻(ts)で 30 分のアイドルタイムアウトを判定し、
+ * あわせて、Cookie 内の最終操作時刻(ts)で 60 分のアイドルタイムアウトを判定し、
  * 認証が通るたびに ts を更新する（スライディングウィンドウ方式）。
  */
 export async function getSessionUser(): Promise<SessionUser | null> {
@@ -46,7 +46,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     return null
   }
 
-  // アイドルタイムアウト判定（最後の操作から 30 分を超えていたら無効）
+  // アイドルタイムアウト判定（最後の操作から 60 分を超えていたら無効）
   const now = Date.now()
   if (storedTs != null && now - storedTs > IDLE_TIMEOUT_MS) {
     try {

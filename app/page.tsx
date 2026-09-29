@@ -23,10 +23,10 @@ export default function Home() {
     checkAuth()
   }, [])
 
-  // アイドルタイムアウト: 最後の操作から30分間なにも操作がなければ自動ログアウト
+  // アイドルタイムアウト: 最後の操作から60分間なにも操作がなければ自動ログアウト
   useEffect(() => {
     if (!currentUser) return
-    const IDLE_MS = 30 * 60 * 1000 // 30分
+    const IDLE_MS = 60 * 60 * 1000 // 60分
     let timer: ReturnType<typeof setTimeout>
     const handleIdleLogout = () => {
       alert('一定時間操作がなかったため、自動的にログアウトしました。')
