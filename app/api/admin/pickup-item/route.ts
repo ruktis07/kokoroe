@@ -52,6 +52,21 @@ export async function PUT(request: NextRequest) {
     if (error.message === '指定された評価項目が見つかりません') {
       return NextResponse.json({ error: error.message }, { status: 404 })
     }
+    console.error('pickup-item PUT:', error)
+    const msg = String(error?.message || '')
+    if (
+      msg.includes('app_settings') ||
+      msg.includes('does not exist') ||
+      error?.code === 'P2021'
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'ピックアップ用のDBテーブルが未作成です。Supabaseで supabase/add_app_settings.sql などを実行してください。',
+        },
+        { status: 500 }
+      )
+    }
     return NextResponse.json({ error: 'ピックアップ項目の更新に失敗しました' }, { status: 500 })
   }
 }

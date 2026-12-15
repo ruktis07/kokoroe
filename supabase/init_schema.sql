@@ -101,12 +101,13 @@ CREATE TABLE IF NOT EXISTS pickup_action_plans (
 CREATE INDEX IF NOT EXISTS pickup_action_plans_year_month_idx ON pickup_action_plans(year_month);
 CREATE INDEX IF NOT EXISTS pickup_action_plans_item_id_idx ON pickup_action_plans(item_id);
 
--- 9. pickup_confirms（月次ピックアップ確認）
+-- 9. pickup_confirms（月次ピックアップ確認＋目標達成）
 CREATE TABLE IF NOT EXISTS pickup_confirms (
   id SERIAL PRIMARY KEY,
   member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   item_id INTEGER NOT NULL REFERENCES evaluation_items(id) ON DELETE CASCADE,
   confirmed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  goal_achieved BOOLEAN,
   UNIQUE(member_id, item_id)
 );
 CREATE INDEX IF NOT EXISTS pickup_confirms_item_id_idx ON pickup_confirms(item_id);

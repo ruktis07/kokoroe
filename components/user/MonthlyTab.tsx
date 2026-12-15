@@ -6,6 +6,16 @@ import { downloadCsv } from '@/lib/csv'
 
 Chart.register(...registerables)
 
+/** React Strict Mode でも安全に Chart を作り直す */
+function createChart(
+  canvas: HTMLCanvasElement,
+  config: ConstructorParameters<typeof Chart>[1]
+): Chart {
+  const existing = Chart.getChart(canvas)
+  if (existing) existing.destroy()
+  return new Chart(canvas, config)
+}
+
 const PERIOD_RANGE_OPTIONS = [
   { value: '3', label: '直近3ヶ月' },
   { value: '6', label: '直近6ヶ月' },
@@ -95,19 +105,16 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
     setSelectedMinorItemId(prev => (prev === null ? itemsList[0].id : prev))
   }, [monthlyData])
 
-  // グラフ描画（表示期間で絞り込んだデータを使用）
+  // 総合平均グラフ
   useEffect(() => {
     if (filteredPeriods.length === 0 || filteredMonthlyData.length === 0) return
-    const itemMap: Record<number, { id: number; major: string; minor: string; othersMonths: Record<string, string>; selfMonths: Record<string, string> }> = {}
+    const canvas = avgChartRef.current
+    if (!canvas) return
+
+    const itemMap: Record<number, { othersMonths: Record<string, string>; selfMonths: Record<string, string> }> = {}
     filteredMonthlyData.forEach(data => {
       if (!itemMap[data.item_id]) {
-        itemMap[data.item_id] = {
-          id: data.item_id,
-          major: data.major_category,
-          minor: data.minor_category,
-          othersMonths: {},
-          selfMonths: {},
-        }
+        itemMap[data.item_id] = { othersMonths: {}, selfMonths: {} }
       }
       if (data.avg_score !== null) itemMap[data.item_id].othersMonths[data.year_month] = data.avg_score.toFixed(1)
       if (data.self_score !== null) itemMap[data.item_id].selfMonths[data.year_month] = data.self_score.toFixed(1)
@@ -126,78 +133,178 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
       return withData.reduce((sum, item) => sum + parseFloat(item.selfMonths[p.year_month]), 0) / withData.length
     })
 
-    if (avgChartRef.current) {
-      if (avgChartInstance.current) avgChartInstance.current.destroy()
-      avgChartInstance.current = new Chart(avgChartRef.current, {
-        type: 'line',
-        data: {
-          labels,
-          datasets: [
-            { label: '他者評価の平均', data: othersAvg, borderColor: 'rgb(59, 130, 246)', backgroundColor: 'rgba(59, 130, 246, 0.1)', borderWidth: 3, pointBackgroundColor: 'rgb(59, 130, 246)', pointBorderColor: '#fff', pointBorderWidth: 2, pointRadius: 6, pointHoverRadius: 8, tension: 0.3, fill: true },
-            { label: '自己評価の平均', data: selfAvg, borderColor: 'rgb(168, 85, 247)', backgroundColor: 'rgba(168, 85, 247, 0.1)', borderWidth: 3, pointBackgroundColor: 'rgb(168, 85, 247)', pointBorderColor: '#fff', pointBorderWidth: 2, pointRadius: 6, pointHoverRadius: 8, tension: 0.3, fill: true },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: { display: true, position: 'top' },
-            tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(1) : '-'}点` } },
-          },
-          scales: {
-            y: { beginAtZero: true, max: 10, ticks: { stepSize: 1 }, title: { display: true, text: '評価点（10点満点）' } },
-            x: { title: { display: true, text: '年月' }, ticks: { maxRotation: 45, minRotation: 35, maxTicksLimit: 12, font: { size: 11 } } },
-          },
-        },
-      })
-    }
-
-    const itemsToShow = selectedMinorItemId != null ? items.filter(item => item.id === selectedMinorItemId) : []
-    const colors = ['rgb(59, 130, 246)', 'rgb(16, 185, 129)', 'rgb(245, 158, 11)', 'rgb(239, 68, 68)', 'rgb(139, 92, 246)', 'rgb(236, 72, 153)', 'rgb(20, 184, 166)']
-    if (itemsChartRef.current) {
-      if (itemsChartInstance.current) itemsChartInstance.current.destroy()
-      itemsChartInstance.current = new Chart(itemsChartRef.current, {
-        type: 'line',
-        data: {
-          labels,
-          datasets: itemsToShow.map((item, i) => ({
-            label: `${item.major} - ${item.minor}`.slice(0, 20),
-            data: order.map(p => (item.othersMonths[p.year_month] ? parseFloat(item.othersMonths[p.year_month]) : null)),
-            borderColor: colors[i % colors.length],
-            backgroundColor: colors[i % colors.length].replace('rgb', 'rgba').replace(')', ', 0.1)'),
-            borderWidth: 2,
-            pointRadius: 4,
-            pointHoverRadius: 6,
+    const chart = createChart(canvas, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          {
+            label: '他者評価の平均',
+            data: othersAvg,
+            borderColor: 'rgb(59, 130, 246)',
+            backgroundColor: 'rgba(59, 130, 246, 0.1)',
+            borderWidth: 3,
+            pointBackgroundColor: 'rgb(59, 130, 246)',
+            pointBorderColor: '#fff',
+            pointBorderWidth: 2,
+            pointRadius: 6,
+            pointHoverRadius: 8,
             tension: 0.3,
-          })),
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: { display: true, position: 'top' },
-            tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(1) : '-'}点` } },
+            fill: true,
+            spanGaps: true,
           },
-          scales: {
-            y: { beginAtZero: true, max: 10, ticks: { stepSize: 1 }, title: { display: true, text: '評価点（10点満点）' } },
-            x: { title: { display: true, text: '年月' }, ticks: { maxRotation: 45, minRotation: 35, maxTicksLimit: 12, font: { size: 11 } } },
+          {
+            label: '自己評価の平均',
+            data: selfAvg,
+            borderColor: 'rgb(168, 85, 247)',
+            backgroundColor: 'rgba(168, 85, 247, 0.1)',
+            borderWidth: 3,
+            pointBackgroundColor: 'rgb(168, 85, 247)',
+            pointBorderColor: '#fff',
+            pointBorderWidth: 2,
+            pointRadius: 6,
+            pointHoverRadius: 8,
+            tension: 0.3,
+            fill: true,
+            spanGaps: true,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        plugins: {
+          legend: { display: true, position: 'top' },
+          tooltip: {
+            callbacks: {
+              label: (ctx) =>
+                `${ctx.dataset.label}: ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(1) : '-'}点`,
+            },
           },
         },
-      })
-    }
+        scales: {
+          y: {
+            beginAtZero: true,
+            max: 10,
+            ticks: { stepSize: 1 },
+            title: { display: true, text: '評価点（10点満点）' },
+          },
+          x: {
+            title: { display: true, text: '年月' },
+            ticks: { maxRotation: 45, minRotation: 35, maxTicksLimit: 12, font: { size: 11 } },
+          },
+        },
+      },
+    })
+    avgChartInstance.current = chart
+    requestAnimationFrame(() => chart.resize())
+
     return () => {
-      avgChartInstance.current?.destroy()
-      itemsChartInstance.current?.destroy()
+      chart.destroy()
+      if (avgChartInstance.current === chart) avgChartInstance.current = null
+    }
+  }, [filteredPeriods, filteredMonthlyData])
+
+  // 項目別推移グラフ
+  useEffect(() => {
+    if (filteredPeriods.length === 0 || filteredMonthlyData.length === 0) return
+    const canvas = itemsChartRef.current
+    if (!canvas) return
+
+    const itemMap: Record<number, { id: number; major: string; minor: string; othersMonths: Record<string, string> }> = {}
+    filteredMonthlyData.forEach(data => {
+      if (!itemMap[data.item_id]) {
+        itemMap[data.item_id] = {
+          id: data.item_id,
+          major: data.major_category,
+          minor: data.minor_category,
+          othersMonths: {},
+        }
+      }
+      if (data.avg_score !== null) itemMap[data.item_id].othersMonths[data.year_month] = data.avg_score.toFixed(1)
+    })
+    const items = Object.values(itemMap)
+    const order = [...filteredPeriods].reverse()
+    const labels = order.map(p => p.year_month)
+    const itemsToShow = selectedMinorItemId != null ? items.filter(item => item.id === selectedMinorItemId) : []
+    const colors = [
+      'rgb(59, 130, 246)',
+      'rgb(16, 185, 129)',
+      'rgb(245, 158, 11)',
+      'rgb(239, 68, 68)',
+      'rgb(139, 92, 246)',
+      'rgb(236, 72, 153)',
+      'rgb(20, 184, 166)',
+    ]
+
+    const chart = createChart(canvas, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: itemsToShow.map((item, i) => ({
+          label: `${item.major} - ${item.minor}`.slice(0, 20),
+          data: order.map(p =>
+            item.othersMonths[p.year_month] ? parseFloat(item.othersMonths[p.year_month]) : null
+          ),
+          borderColor: colors[i % colors.length],
+          backgroundColor: colors[i % colors.length].replace('rgb', 'rgba').replace(')', ', 0.1)'),
+          borderWidth: 2,
+          pointRadius: 4,
+          pointHoverRadius: 6,
+          tension: 0.3,
+          spanGaps: true,
+        })),
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        plugins: {
+          legend: { display: true, position: 'top' },
+          tooltip: {
+            callbacks: {
+              label: (ctx) =>
+                `${ctx.dataset.label}: ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(1) : '-'}点`,
+            },
+          },
+        },
+        scales: {
+          y: {
+            beginAtZero: true,
+            max: 10,
+            ticks: { stepSize: 1 },
+            title: { display: true, text: '評価点（10点満点）' },
+          },
+          x: {
+            title: { display: true, text: '年月' },
+            ticks: { maxRotation: 45, minRotation: 35, maxTicksLimit: 12, font: { size: 11 } },
+          },
+        },
+      },
+    })
+    itemsChartInstance.current = chart
+    requestAnimationFrame(() => chart.resize())
+
+    return () => {
+      chart.destroy()
+      if (itemsChartInstance.current === chart) itemsChartInstance.current = null
     }
   }, [filteredPeriods, filteredMonthlyData, selectedMinorItemId])
 
   // ピックアップ項目の推移グラフ
   useEffect(() => {
     if (!pickupItem || filteredPeriods.length === 0) {
-      pickupChartInstance.current?.destroy()
+      if (pickupChartRef.current) {
+        const existing = Chart.getChart(pickupChartRef.current)
+        if (existing) existing.destroy()
+      }
       pickupChartInstance.current = null
       return
     }
+
+    const canvas = pickupChartRef.current
+    if (!canvas) return
 
     const order = [...filteredPeriods].reverse()
     const labels = order.map(p => p.year_month)
@@ -214,74 +321,76 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
       return row?.self_score ?? null
     })
 
-    if (pickupChartRef.current) {
-      if (pickupChartInstance.current) pickupChartInstance.current.destroy()
-      pickupChartInstance.current = new Chart(pickupChartRef.current, {
-        type: 'line',
-        data: {
-          labels,
-          datasets: [
-            {
-              label: '他者評価',
-              data: othersScores,
-              borderColor: 'rgb(217, 119, 6)',
-              backgroundColor: 'rgba(217, 119, 6, 0.1)',
-              borderWidth: 3,
-              pointBackgroundColor: 'rgb(217, 119, 6)',
-              pointBorderColor: '#fff',
-              pointBorderWidth: 2,
-              pointRadius: 6,
-              pointHoverRadius: 8,
-              tension: 0.3,
-              fill: true,
-            },
-            {
-              label: '自己評価',
-              data: selfScores,
-              borderColor: 'rgb(168, 85, 247)',
-              backgroundColor: 'rgba(168, 85, 247, 0.08)',
-              borderWidth: 2,
-              pointBackgroundColor: 'rgb(168, 85, 247)',
-              pointBorderColor: '#fff',
-              pointBorderWidth: 2,
-              pointRadius: 5,
-              pointHoverRadius: 7,
-              tension: 0.3,
-              fill: false,
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: { display: true, position: 'top' },
-            tooltip: {
-              callbacks: {
-                label: (ctx) =>
-                  `${ctx.dataset.label}: ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(1) : '-'}点`,
-              },
-            },
+    const chart = createChart(canvas, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          {
+            label: '他者評価',
+            data: othersScores,
+            borderColor: 'rgb(217, 119, 6)',
+            backgroundColor: 'rgba(217, 119, 6, 0.1)',
+            borderWidth: 3,
+            pointBackgroundColor: 'rgb(217, 119, 6)',
+            pointBorderColor: '#fff',
+            pointBorderWidth: 2,
+            pointRadius: 6,
+            pointHoverRadius: 8,
+            tension: 0.3,
+            fill: true,
+            spanGaps: true,
           },
-          scales: {
-            y: {
-              beginAtZero: true,
-              max: 10,
-              ticks: { stepSize: 1 },
-              title: { display: true, text: '評価点（10点満点）' },
-            },
-            x: {
-              title: { display: true, text: '年月' },
-              ticks: { maxRotation: 45, minRotation: 35, maxTicksLimit: 12, font: { size: 11 } },
+          {
+            label: '自己評価',
+            data: selfScores,
+            borderColor: 'rgb(168, 85, 247)',
+            backgroundColor: 'rgba(168, 85, 247, 0.08)',
+            borderWidth: 2,
+            pointBackgroundColor: 'rgb(168, 85, 247)',
+            pointBorderColor: '#fff',
+            pointBorderWidth: 2,
+            pointRadius: 5,
+            pointHoverRadius: 7,
+            tension: 0.3,
+            fill: false,
+            spanGaps: true,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        plugins: {
+          legend: { display: true, position: 'top' },
+          tooltip: {
+            callbacks: {
+              label: (ctx) =>
+                `${ctx.dataset.label}: ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(1) : '-'}点`,
             },
           },
         },
-      })
-    }
+        scales: {
+          y: {
+            beginAtZero: true,
+            max: 10,
+            ticks: { stepSize: 1 },
+            title: { display: true, text: '評価点（10点満点）' },
+          },
+          x: {
+            title: { display: true, text: '年月' },
+            ticks: { maxRotation: 45, minRotation: 35, maxTicksLimit: 12, font: { size: 11 } },
+          },
+        },
+      },
+    })
+    pickupChartInstance.current = chart
+    requestAnimationFrame(() => chart.resize())
 
     return () => {
-      pickupChartInstance.current?.destroy()
-      pickupChartInstance.current = null
+      chart.destroy()
+      if (pickupChartInstance.current === chart) pickupChartInstance.current = null
     }
   }, [pickupItem, filteredPeriods, filteredMonthlyData])
 
