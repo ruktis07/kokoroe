@@ -13,7 +13,8 @@ function createChart(
 ): Chart {
   const existing = Chart.getChart(canvas)
   if (existing) existing.destroy()
-  return new Chart(canvas, config)
+  // Chart.js のジェネリクス推論が厳しすぎるため、生成時のみ緩める
+  return new Chart(canvas, config as never)
 }
 
 const PERIOD_RANGE_OPTIONS = [
