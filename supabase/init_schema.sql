@@ -114,13 +114,17 @@ CREATE INDEX IF NOT EXISTS pickup_confirms_item_id_idx ON pickup_confirms(item_i
 CREATE INDEX IF NOT EXISTS pickup_confirms_confirmed_at_idx ON pickup_confirms(confirmed_at);
 
 -- updated_at を自動更新するトリガー（PostgreSQL）
-CREATE OR REPLACE FUNCTION update_updated_at()
-RETURNS TRIGGER AS $$
+-- search_path を固定し、mutable search_path 警告を防ぐ
+CREATE OR REPLACE FUNCTION public.update_updated_at()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path TO public
+AS $$
 BEGIN
   NEW.updated_at = now();
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
 DO $$
 BEGIN
