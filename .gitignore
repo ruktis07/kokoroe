@@ -40,3 +40,9 @@ next-env.d.ts
 
 # 本番用エクスポート（ユーザー・パスワード含むためコミットしない）
 /supabase/seed-members-and-items.sql
+
+.vercel
+.env*
+
+backups/
+
