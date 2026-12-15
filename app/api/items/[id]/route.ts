@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireAdmin } from '@/lib/auth'
+import { clearPickupIfItem } from '@/lib/pickup-item'
 
 export async function PUT(
   request: NextRequest,
@@ -81,6 +82,7 @@ export async function DELETE(
     await prisma.evaluationItem.delete({
       where: { id },
     })
+    await clearPickupIfItem(id)
 
     return NextResponse.json({ success: true })
   } catch (error: any) {

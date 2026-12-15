@@ -24,6 +24,13 @@ interface MonthlyData {
   self_score: number | null
 }
 
+interface PickupItem {
+  id: number
+  display_order: number
+  major_category: string
+  minor_category: string
+}
+
 interface MonthlyTabProps {
   isAdmin?: boolean
 }
@@ -31,6 +38,14 @@ interface MonthlyTabProps {
 export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
   const [periods, setPeriods] = useState<{ year_month: string }[]>([])
   const [monthlyData, setMonthlyData] = useState<MonthlyData[]>([])
+  const [pickupItem, setPickupItem] = useState<PickupItem | null>(null)
+  const [pickupConfirmed, setPickupConfirmed] = useState(false)
+  const [pickupConfirmedAt, setPickupConfirmedAt] = useState<string | null>(null)
+  const [goalAchieved, setGoalAchieved] = useState<boolean | null>(null)
+  const [savingGoal, setSavingGoal] = useState(false)
+  const [actionText, setActionText] = useState('')
+  const [savedActionText, setSavedActionText] = useState('')
+  const [isSavingAction, setIsSavingAction] = useState(false)
   const [periodRange, setPeriodRange] = useState<PeriodRangeValue>('3')
   const [emptyMessage, setEmptyMessage] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -49,10 +64,12 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
     return monthlyData.filter(d => set.has(d.year_month))
   }, [monthlyData, filteredPeriods])
   const avgChartRef = useRef<HTMLCanvasElement>(null)
+  const pickupChartRef = useRef<HTMLCanvasElement>(null)
   const itemsChartRef = useRef<HTMLCanvasElement>(null)
   const itemsChartSectionRef = useRef<HTMLDivElement>(null)
   const detailTableRef = useRef<HTMLDivElement>(null)
   const avgChartInstance = useRef<Chart | null>(null)
+  const pickupChartInstance = useRef<Chart | null>(null)
   const itemsChartInstance = useRef<Chart | null>(null)
 
   useEffect(() => {
@@ -174,21 +191,220 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
     }
   }, [filteredPeriods, filteredMonthlyData, selectedMinorItemId])
 
+  // ピックアップ項目の推移グラフ
+  useEffect(() => {
+    if (!pickupItem || filteredPeriods.length === 0) {
+      pickupChartInstance.current?.destroy()
+      pickupChartInstance.current = null
+      return
+    }
+
+    const order = [...filteredPeriods].reverse()
+    const labels = order.map(p => p.year_month)
+    const othersScores = order.map(p => {
+      const row = filteredMonthlyData.find(
+        d => d.item_id === pickupItem.id && d.year_month === p.year_month && d.avg_score != null
+      )
+      return row?.avg_score ?? null
+    })
+    const selfScores = order.map(p => {
+      const row = filteredMonthlyData.find(
+        d => d.item_id === pickupItem.id && d.year_month === p.year_month && d.self_score != null
+      )
+      return row?.self_score ?? null
+    })
+
+    if (pickupChartRef.current) {
+      if (pickupChartInstance.current) pickupChartInstance.current.destroy()
+      pickupChartInstance.current = new Chart(pickupChartRef.current, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: '他者評価',
+              data: othersScores,
+              borderColor: 'rgb(217, 119, 6)',
+              backgroundColor: 'rgba(217, 119, 6, 0.1)',
+              borderWidth: 3,
+              pointBackgroundColor: 'rgb(217, 119, 6)',
+              pointBorderColor: '#fff',
+              pointBorderWidth: 2,
+              pointRadius: 6,
+              pointHoverRadius: 8,
+              tension: 0.3,
+              fill: true,
+            },
+            {
+              label: '自己評価',
+              data: selfScores,
+              borderColor: 'rgb(168, 85, 247)',
+              backgroundColor: 'rgba(168, 85, 247, 0.08)',
+              borderWidth: 2,
+              pointBackgroundColor: 'rgb(168, 85, 247)',
+              pointBorderColor: '#fff',
+              pointBorderWidth: 2,
+              pointRadius: 5,
+              pointHoverRadius: 7,
+              tension: 0.3,
+              fill: false,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: true, position: 'top' },
+            tooltip: {
+              callbacks: {
+                label: (ctx) =>
+                  `${ctx.dataset.label}: ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(1) : '-'}点`,
+              },
+            },
+          },
+          scales: {
+            y: {
+              beginAtZero: true,
+              max: 10,
+              ticks: { stepSize: 1 },
+              title: { display: true, text: '評価点（10点満点）' },
+            },
+            x: {
+              title: { display: true, text: '年月' },
+              ticks: { maxRotation: 45, minRotation: 35, maxTicksLimit: 12, font: { size: 11 } },
+            },
+          },
+        },
+      })
+    }
+
+    return () => {
+      pickupChartInstance.current?.destroy()
+      pickupChartInstance.current = null
+    }
+  }, [pickupItem, filteredPeriods, filteredMonthlyData])
+
+  async function loadActionPlan() {
+    try {
+      const actionRes = await fetch('/api/pickup-action-plan', { credentials: 'include' })
+      if (actionRes.ok) {
+        const actionData = await actionRes.json()
+        const text = typeof actionData.action_text === 'string' ? actionData.action_text : ''
+        setActionText(text)
+        setSavedActionText(text)
+      } else {
+        setActionText('')
+        setSavedActionText('')
+      }
+    } catch {
+      setActionText('')
+      setSavedActionText('')
+    }
+  }
+
   async function loadMonthlyData() {
     try {
-      const response = await fetch('/api/evaluations/monthly', {
-        credentials: 'include',
-      })
+      const [response, confirmRes] = await Promise.all([
+        fetch('/api/evaluations/monthly', { credentials: 'include' }),
+        fetch('/api/pickup-confirm', { credentials: 'include' }),
+      ])
       if (response.ok) {
         const data = await response.json()
         setPeriods(data.periods || [])
         setMonthlyData(data.monthlyData || [])
+        setPickupItem(data.pickup_item ?? null)
         setEmptyMessage(data.message ?? null)
+      }
+      let confirmed = false
+      if (confirmRes.ok) {
+        const confirmData = await confirmRes.json()
+        confirmed = confirmData.confirmed === true
+        setPickupConfirmed(confirmed)
+        setPickupConfirmedAt(confirmData.confirmed_at ?? null)
+        setGoalAchieved(
+          typeof confirmData.goal_achieved === 'boolean' ? confirmData.goal_achieved : null
+        )
+      } else {
+        setPickupConfirmed(false)
+        setPickupConfirmedAt(null)
+        setGoalAchieved(null)
+      }
+      if (!isAdmin && confirmed) {
+        await loadActionPlan()
+      } else {
+        setActionText('')
+        setSavedActionText('')
       }
     } catch (error) {
       console.error('Failed to load monthly data:', error)
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function handleSetGoalAchieved(achieved: boolean) {
+    if (savingGoal || isAdmin || !pickupItem) return
+    // 同じ選択でも未確認なら確認済みにする／選択変更時は必ず保存
+    if (goalAchieved === achieved && pickupConfirmed) return
+    setSavingGoal(true)
+    try {
+      const response = await fetch('/api/pickup-confirm', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ goal_achieved: achieved }),
+      })
+      if (response.ok) {
+        const data = await response.json()
+        setPickupConfirmed(true)
+        setPickupConfirmedAt(data.confirmed_at ?? new Date().toISOString())
+        setGoalAchieved(typeof data.goal_achieved === 'boolean' ? data.goal_achieved : achieved)
+        await loadActionPlan()
+      } else {
+        const data = await response.json().catch(() => ({}))
+        alert(data.error || '目標達成の保存に失敗しました')
+      }
+    } catch {
+      alert('目標達成の保存に失敗しました')
+    } finally {
+      setSavingGoal(false)
+    }
+  }
+
+  const isActionPlanSavedFilled = savedActionText.trim().length > 0
+  const isActionPlanDraftFilled = actionText.trim().length > 0
+
+  async function saveActionPlan() {
+    if (isSavingAction || !pickupItem || !pickupConfirmed) return
+    if (!isActionPlanDraftFilled) {
+      if (!confirm('取り組み内容が空です。未入力のまま保存（クリア）しますか？')) {
+        return
+      }
+    }
+
+    setIsSavingAction(true)
+    try {
+      const response = await fetch('/api/pickup-action-plan', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action_text: actionText }),
+      })
+      if (response.ok) {
+        const data = await response.json()
+        const text = typeof data.action_text === 'string' ? data.action_text : ''
+        setActionText(text)
+        setSavedActionText(text)
+        alert(text.trim() ? '取り組み内容を保存しました' : '取り組み内容をクリアしました')
+      } else {
+        const data = await response.json().catch(() => ({}))
+        alert(data.error || 'エラーが発生しました')
+      }
+    } catch {
+      alert('エラーが発生しました')
+    } finally {
+      setIsSavingAction(false)
     }
   }
 
@@ -279,6 +495,71 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
   const othersDiff = latestOthers != null && prevOthers != null ? latestOthers - prevOthers : null
   const selfDiff = latestSelf != null && prevSelf != null ? latestSelf - prevSelf : null
 
+  // ピックアップ項目の最新点・前月比
+  const pickupItemData = pickupItem ? itemMap[pickupItem.id] : null
+  const pickupOthersByPeriod = periodOrder.map(p => {
+    const v = pickupItemData?.othersMonths[p.year_month]
+    return v != null ? parseFloat(v) : null
+  })
+  const pickupSelfByPeriod = periodOrder.map(p => {
+    const v = pickupItemData?.selfMonths[p.year_month]
+    return v != null ? parseFloat(v) : null
+  })
+  const pickupLatestOthers = pickupOthersByPeriod[periodOrder.length - 1] ?? null
+  const pickupPrevOthers = periodOrder.length >= 2 ? pickupOthersByPeriod[periodOrder.length - 2] : null
+  const pickupLatestSelf = pickupSelfByPeriod[periodOrder.length - 1] ?? null
+  const pickupPrevSelf = periodOrder.length >= 2 ? pickupSelfByPeriod[periodOrder.length - 2] : null
+  const pickupOthersDiff =
+    pickupLatestOthers != null && pickupPrevOthers != null
+      ? pickupLatestOthers - pickupPrevOthers
+      : null
+  const pickupSelfDiff =
+    pickupLatestSelf != null && pickupPrevSelf != null
+      ? pickupLatestSelf - pickupPrevSelf
+      : null
+
+  // 枠色は他者評価の前月比で判定（上昇=緑 / 横ばい・比較なし=青 / 低下=赤）
+  const pickupFrameTone =
+    pickupOthersDiff == null
+      ? 'neutral'
+      : pickupOthersDiff > 0
+        ? 'up'
+        : pickupOthersDiff < 0
+          ? 'down'
+          : 'neutral'
+  const pickupFrameClass =
+    pickupFrameTone === 'up'
+      ? 'border-green-500 bg-gradient-to-br from-green-50 to-emerald-50'
+      : pickupFrameTone === 'down'
+        ? 'border-red-500 bg-gradient-to-br from-red-50 to-rose-50'
+        : 'border-blue-500 bg-gradient-to-br from-blue-50 to-sky-50'
+  const pickupTitleClass =
+    pickupFrameTone === 'up'
+      ? 'text-green-800'
+      : pickupFrameTone === 'down'
+        ? 'text-red-800'
+        : 'text-blue-800'
+  const pickupInnerBorderClass =
+    pickupFrameTone === 'up'
+      ? 'border-green-200'
+      : pickupFrameTone === 'down'
+        ? 'border-red-200'
+        : 'border-blue-200'
+
+  function renderScoreDiff(diff: number | null) {
+    if (diff == null) return <span className="text-gray-400 text-sm">比較データなし</span>
+    const tone =
+      diff > 0 ? 'text-green-600' : diff < 0 ? 'text-red-600' : 'text-gray-600'
+    return (
+      <span className={`${tone} font-bold flex items-center gap-1`}>
+        {diff > 0 && <i className="fas fa-arrow-trend-up" />}
+        {diff < 0 && <i className="fas fa-arrow-trend-down" />}
+        {diff === 0 && <i className="fas fa-minus" />}
+        {diff > 0 ? ` +${diff.toFixed(1)}点 上昇` : diff < 0 ? ` ${diff.toFixed(1)}点 低下` : ' 横ばい'}
+      </span>
+    )
+  }
+
   return (
     <div className="bg-white rounded-lg shadow p-3 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3 sm:mb-4">
@@ -301,6 +582,172 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
       <p className="text-xs sm:text-sm text-gray-600 mb-4 sm:mb-6">
         <i className="fas fa-info-circle mr-2"></i>過去の評価結果と比較できます
       </p>
+
+      {/* ピックアップ項目（管理者設定） */}
+      {pickupItem && (
+        <div className={`mb-4 sm:mb-6 rounded-xl border-2 p-3 sm:p-5 ${pickupFrameClass}`}>
+          <div className="mb-3 sm:mb-4 flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className={`text-base sm:text-lg font-bold ${pickupTitleClass}`}>
+                <i className="fas fa-star mr-2"></i>
+                ピックアップ {pickupItem.display_order}番
+              </h3>
+              <p className="text-sm text-gray-700 mt-1">
+                <span className="font-medium">{pickupItem.major_category}</span>
+                <span className="mx-1 text-gray-400">/</span>
+                {pickupItem.minor_category}
+              </p>
+            </div>
+            {!isAdmin && (
+              <div className="shrink-0 flex flex-col items-end gap-2">
+                {pickupConfirmed && goalAchieved != null && (
+                  <div className="inline-flex flex-col items-end gap-0.5">
+                    <span className="inline-flex items-center px-4 py-2 rounded-lg bg-green-100 text-green-700 text-sm font-bold min-h-[40px]">
+                      <i className="fas fa-check-circle mr-1.5"></i>確認済み
+                    </span>
+                    {pickupConfirmedAt && (
+                      <span className="text-[10px] text-gray-500">
+                        {new Date(pickupConfirmedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="inline-flex flex-col items-end gap-1">
+                  <span className="text-[11px] font-medium text-gray-600">目標達成の可否</span>
+                  <div className="inline-flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSetGoalAchieved(true)}
+                      disabled={savingGoal}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold touch-manipulation min-h-[36px] border ${
+                        goalAchieved === true
+                          ? 'bg-green-600 border-green-600 text-white'
+                          : 'bg-white border-green-400 text-green-700 hover:bg-green-50'
+                      } disabled:opacity-50`}
+                    >
+                      {savingGoal && goalAchieved !== true ? (
+                        <i className="fas fa-spinner fa-spin"></i>
+                      ) : (
+                        <i className="fas fa-trophy"></i>
+                      )}
+                      達成
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetGoalAchieved(false)}
+                      disabled={savingGoal}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold touch-manipulation min-h-[36px] border ${
+                        goalAchieved === false
+                          ? 'bg-red-600 border-red-600 text-white'
+                          : 'bg-white border-red-300 text-red-700 hover:bg-red-50'
+                      } disabled:opacity-50`}
+                    >
+                      {savingGoal && goalAchieved !== false ? (
+                        <i className="fas fa-spinner fa-spin"></i>
+                      ) : (
+                        <i className="fas fa-times"></i>
+                      )}
+                      未達成
+                    </button>
+                  </div>
+                  <span className="text-[10px] text-gray-500 whitespace-nowrap">
+                    前月より上昇＝達成、低下・横ばい＝未達成を選択してください
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {!isAdmin && pickupConfirmed && (
+            <div className="mb-3 sm:mb-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-xs sm:text-sm font-bold text-amber-900">
+                      <i className="fas fa-pen mr-1 text-amber-500"></i>
+                      翌月の取り組み
+                    </h4>
+                    <span
+                      className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                        isActionPlanSavedFilled ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-600'
+                      }`}
+                    >
+                      <i className={`fas ${isActionPlanSavedFilled ? 'fa-check' : 'fa-pen'} mr-1`}></i>
+                      {isActionPlanSavedFilled ? '入力済' : '未入力'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-600 mt-0.5">
+                    結果を確認したあと、翌月に意識して取り組む内容を記入してください
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={saveActionPlan}
+                  disabled={isSavingAction}
+                  aria-busy={isSavingAction}
+                  className="shrink-0 bg-amber-500 hover:bg-amber-600 disabled:bg-amber-300 disabled:cursor-not-allowed text-white font-bold px-3 py-1.5 rounded-lg text-xs sm:text-sm touch-manipulation min-h-[36px]"
+                >
+                  {isSavingAction ? (
+                    <>
+                      <i className="fas fa-spinner fa-spin mr-1"></i>保存中…
+                    </>
+                  ) : (
+                    <>
+                      <i className="fas fa-save mr-1"></i>取り組みを保存
+                    </>
+                  )}
+                </button>
+              </div>
+              <textarea
+                value={actionText}
+                onChange={(e) => setActionText(e.target.value)}
+                rows={2}
+                maxLength={2000}
+                placeholder="翌月に意識して取り組む具体的な内容を記入"
+                className={`w-full border rounded-md px-2.5 py-1.5 text-sm bg-white focus:ring-2 focus:ring-amber-400 focus:border-amber-400 ${
+                  isActionPlanDraftFilled ? 'border-gray-300' : 'border-amber-400'
+                }`}
+              />
+              <div className="mt-0.5 text-right text-[10px] text-gray-500">{actionText.trim().length} / 2000</div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 mb-3 sm:mb-4">
+            <div className={`bg-white border-2 rounded-xl px-4 py-5 sm:px-8 sm:py-6 shadow-sm ${pickupInnerBorderClass}`}>
+              <div className="text-xs sm:text-sm font-medium text-gray-500 mb-2">他者評価（最新）</div>
+              <div className={`leading-none font-black tracking-tight ${pickupTitleClass}`}>
+                {pickupLatestOthers != null ? (
+                  <>
+                    <span className="text-4xl sm:text-5xl">{pickupLatestOthers.toFixed(1)}</span>
+                    <span className="text-xl sm:text-2xl ml-0.5">点</span>
+                  </>
+                ) : (
+                  <span className="text-4xl sm:text-5xl">—</span>
+                )}
+              </div>
+              <div className="mt-3 text-sm sm:text-base">{renderScoreDiff(pickupOthersDiff)}</div>
+            </div>
+            <div className={`bg-white border-2 rounded-xl px-4 py-5 sm:px-8 sm:py-6 shadow-sm ${pickupInnerBorderClass}`}>
+              <div className="text-xs sm:text-sm font-medium text-gray-500 mb-2">自己評価（最新）</div>
+              <div className="leading-none font-black tracking-tight text-purple-700">
+                {pickupLatestSelf != null ? (
+                  <>
+                    <span className="text-4xl sm:text-5xl">{pickupLatestSelf.toFixed(1)}</span>
+                    <span className="text-xl sm:text-2xl ml-0.5">点</span>
+                  </>
+                ) : (
+                  <span className="text-4xl sm:text-5xl">—</span>
+                )}
+              </div>
+              <div className="mt-3 text-sm sm:text-base">{renderScoreDiff(pickupSelfDiff)}</div>
+            </div>
+          </div>
+          <div className={`bg-white border rounded-lg p-3 sm:p-4 h-[240px] sm:h-[280px] min-h-[180px] ${pickupInnerBorderClass}`}>
+            <canvas ref={pickupChartRef} />
+          </div>
+        </div>
+      )}
 
       {/* 前月比サマリー */}
       {filteredPeriods.length >= 2 && (othersDiff != null || selfDiff != null) && (

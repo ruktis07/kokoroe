@@ -27,6 +27,8 @@ model Member {
   evaluationsAsEvaluated Evaluation[] @relation("Evaluated")
   othersScoreAdjustments OthersScoreAdjustment[]
   tabViewLogs          TabViewLog[]
+  pickupActionPlans    PickupActionPlan[]
+  pickupConfirms       PickupConfirm[]
 
   @@map("members")
   @@index([team])
@@ -44,6 +46,8 @@ model EvaluationItem {
   // Relations
   evaluations    Evaluation[]
   othersScoreAdjustments OthersScoreAdjustment[]
+  pickupActionPlans PickupActionPlan[]
+  pickupConfirms    PickupConfirm[]
 
   @@map("evaluation_items")
   @@index([displayOrder])
@@ -114,4 +118,50 @@ model TabViewLog {
   @@map("tab_view_logs")
   @@index([userId])
   @@index([viewedAt])
+}
+
+// アプリ全体設定（key-value）。例: pickup_item_id = 心得のピックアップ項目ID
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("app_settings")
+}
+
+// ピックアップ項目に対する翌月の取り組み内容（評価者本人が1月度1件）
+model PickupActionPlan {
+  id         Int      @id @default(autoincrement())
+  memberId   Int      @map("member_id")
+  itemId     Int      @map("item_id")
+  yearMonth  String   @map("year_month") @db.VarChar(7)
+  actionText String   @map("action_text") @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  member Member         @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  item   EvaluationItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@unique([memberId, yearMonth])
+  @@map("pickup_action_plans")
+  @@index([yearMonth])
+  @@index([itemId])
+}
+
+// 月次タブでのピックアップ確認（現在のピックアップ項目ごとに1回）
+model PickupConfirm {
+  id           Int       @id @default(autoincrement())
+  memberId     Int       @map("member_id")
+  itemId       Int       @map("item_id")
+  confirmedAt  DateTime  @default(now()) @map("confirmed_at")
+  /// 目標達成の可否（null=未選択, true=達成, false=未達成）
+  goalAchieved Boolean?  @map("goal_achieved")
+
+  member Member         @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  item   EvaluationItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([memberId, itemId])
+  @@map("pickup_confirms")
+  @@index([itemId])
+  @@index([confirmedAt])
 }

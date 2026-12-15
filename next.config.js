@@ -3,7 +3,7 @@ const nextConfig = {
   reactStrictMode: true,
   // Prisma をバンドルせず外部パッケージとして扱う（Vercel デプロイで推奨）
   experimental: {
-    serverComponentsExternalPackages: ['@prisma/client', 'prisma'],
+    serverComponentsExternalPackages: ['@prisma/client', 'prisma', 'pdfkit'],
   },
 }
 

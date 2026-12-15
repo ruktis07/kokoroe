@@ -16,9 +16,12 @@ export default function ItemsTab() {
   const [newMajor, setNewMajor] = useState('')
   const [newMinor, setNewMinor] = useState('')
   const [newOrder, setNewOrder] = useState(1)
+  const [pickupItemId, setPickupItemId] = useState<number | null>(null)
+  const [pickupSaving, setPickupSaving] = useState(false)
 
   useEffect(() => {
     loadItems()
+    loadPickupItem()
   }, [])
 
   async function loadItems() {
@@ -35,6 +38,48 @@ export default function ItemsTab() {
       console.error('Failed to load items:', error)
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function loadPickupItem() {
+    try {
+      const response = await fetch('/api/admin/pickup-item', {
+        credentials: 'include',
+      })
+      if (response.ok) {
+        const data = await response.json()
+        setPickupItemId(data.pickup_item_id ?? null)
+      }
+    } catch (error) {
+      console.error('Failed to load pickup item:', error)
+    }
+  }
+
+  async function handlePickupChange(itemId: number | null) {
+    setPickupSaving(true)
+    try {
+      const response = await fetch('/api/admin/pickup-item', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ item_id: itemId }),
+      })
+      if (response.ok) {
+        const data = await response.json()
+        setPickupItemId(data.pickup_item_id ?? null)
+        if (data.pickup_item) {
+          alert(`ピックアップを「${data.pickup_item.display_order}番」に設定しました`)
+        } else {
+          alert('ピックアップを解除しました')
+        }
+      } else {
+        const data = await response.json()
+        alert(data.error || 'エラーが発生しました')
+      }
+    } catch {
+      alert('エラーが発生しました')
+    } finally {
+      setPickupSaving(false)
     }
   }
 
@@ -99,6 +144,7 @@ export default function ItemsTab() {
       if (response.ok) {
         alert('評価項目を削除しました')
         loadItems()
+        loadPickupItem()
       } else {
         alert('エラーが発生しました')
       }
@@ -111,8 +157,50 @@ export default function ItemsTab() {
     return <div>読み込み中...</div>
   }
 
+  const selectedPickup = items.find(i => i.id === pickupItemId) ?? null
+
   return (
     <div>
+      <div className="bg-white rounded-lg shadow p-6 mb-6 border-l-4 border-amber-400">
+        <h2 className="text-xl font-bold mb-2">
+          <i className="fas fa-star mr-2 text-amber-500"></i>ピックアップ番号
+        </h2>
+        <p className="text-sm text-gray-600 mb-4">
+          月次画面の一番上に表示する心得の番号を選択します。点数の変化を重点的に確認する項目に使います。
+        </p>
+        <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+          <div className="flex-1 min-w-0">
+            <label className="block text-xs text-gray-500 mb-1">心得番号（表示順）</label>
+            <select
+              value={pickupItemId ?? ''}
+              onChange={(e) => {
+                const value = e.target.value
+                handlePickupChange(value === '' ? null : Number(value))
+              }}
+              disabled={pickupSaving || items.length === 0}
+              className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-amber-400 bg-white disabled:opacity-60"
+            >
+              <option value="">未設定</option>
+              {items
+                .slice()
+                .sort((a, b) => a.display_order - b.display_order)
+                .map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.display_order}番: {item.major_category} — {item.minor_category}
+                  </option>
+                ))}
+            </select>
+          </div>
+          {selectedPickup && (
+            <div className="text-sm text-gray-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 sm:max-w-md">
+              <span className="font-semibold text-amber-700">{selectedPickup.display_order}番</span>
+              <span className="mx-1 text-gray-400">|</span>
+              {selectedPickup.major_category} / {selectedPickup.minor_category}
+            </div>
+          )}
+        </div>
+      </div>
+
       <div className="bg-white rounded-lg shadow p-6 mb-6">
         <h2 className="text-xl font-bold mb-4">
           <i className="fas fa-plus-circle mr-2"></i>評価項目追加
@@ -169,11 +257,30 @@ export default function ItemsTab() {
               ) : (
                 <div className="flex justify-between items-center">
                   <div className="flex-1">
-                    <div className="evaluation-item-major-category">{item.major_category || ''}</div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div className="evaluation-item-major-category">{item.major_category || ''}</div>
+                      {pickupItemId === item.id && (
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 bg-amber-100 border border-amber-200 rounded px-2 py-0.5">
+                          <i className="fas fa-star"></i>ピックアップ
+                        </span>
+                      )}
+                    </div>
                     <div className="evaluation-item-minor-category">{item.minor_category || ''}</div>
                     <div className="text-xs text-gray-400 mt-1">表示順: {item.display_order}</div>
                   </div>
                   <div className="flex items-center space-x-2">
+                    <button
+                      onClick={() => handlePickupChange(pickupItemId === item.id ? null : item.id)}
+                      disabled={pickupSaving}
+                      className={
+                        pickupItemId === item.id
+                          ? 'text-amber-500 hover:text-amber-600'
+                          : 'text-gray-400 hover:text-amber-500'
+                      }
+                      title={pickupItemId === item.id ? 'ピックアップ解除' : 'ピックアップに設定'}
+                    >
+                      <i className="fas fa-star"></i>
+                    </button>
                     <button
                       onClick={() => setEditingId(item.id)}
                       className="text-blue-600 hover:text-blue-700"

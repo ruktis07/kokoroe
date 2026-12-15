@@ -117,15 +117,15 @@ WHERE ev.team IS DISTINCT FROM ed.team
 -- );
 
 -- 【C 案】特定ユーザー（例: username = '729'）の異動後分だけ削除
--- DELETE FROM evaluations
--- WHERE id IN (
---   SELECT e.id
---   FROM evaluations e
---   JOIN members ev ON ev.id = e.evaluator_id
---   JOIN members ed ON ed.id = e.evaluated_id
---   WHERE ev.username = '729'
---     AND ev.team IS DISTINCT FROM ed.team
--- );
+DELETE FROM evaluations
+WHERE id IN (
+  SELECT e.id
+  FROM evaluations e
+  JOIN members ev ON ev.id = e.evaluator_id
+  JOIN members ed ON ed.id = e.evaluated_id
+  WHERE ev.username = '729'
+    AND ev.team IS DISTINCT FROM ed.team
+);
 
 
 -- =============================================================================

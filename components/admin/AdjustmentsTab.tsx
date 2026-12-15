@@ -51,7 +51,9 @@ export default function AdjustmentsTab() {
   const [adjustedYearMonths, setAdjustedYearMonths] = useState<Set<string>>(new Set())
   const [selectedYearMonth, setSelectedYearMonth] = useState<string>('')
   const [loading, setLoading] = useState(true)
+  const [filterTeam, setFilterTeam] = useState('')
   const [filterEvaluator, setFilterEvaluator] = useState('')
+  const [filterInputStatus, setFilterInputStatus] = useState<'all' | 'filled' | 'missing'>('all')
   const [members, setMembers] = useState<Member[]>([])
   const [isNormalizing, setIsNormalizing] = useState(false)
   const normalizedForRef = useRef<Set<string>>(new Set())
@@ -186,22 +188,7 @@ export default function AdjustmentsTab() {
     ? evaluations.filter(ev => ev.year_month === selectedYearMonth)
     : evaluations
 
-  const evaluators = [...new Set(evaluationsForPeriod.map(ev => ev.evaluator_name))].sort()
-  const filteredEvals = filterEvaluator
-    ? evaluationsForPeriod.filter(ev => ev.evaluator_name === filterEvaluator)
-    : evaluationsForPeriod
-
-  // データを整形
-  const byTeam: Record<string, Record<string, Record<string, Record<number, Evaluation>>>> = {}
-  filteredEvals.forEach(ev => {
-    const team = ev.evaluated_team
-    if (!byTeam[team]) byTeam[team] = {}
-    if (!byTeam[team][ev.evaluator_name]) byTeam[team][ev.evaluator_name] = {}
-    if (!byTeam[team][ev.evaluator_name][ev.evaluated_name]) {
-      byTeam[team][ev.evaluator_name][ev.evaluated_name] = {}
-    }
-    byTeam[team][ev.evaluator_name][ev.evaluated_name][ev.item_id] = ev
-  })
+  const teams = [...new Set(members.map(m => m.team).filter(Boolean) as string[])].sort()
 
   // 未評価者を算出（選択中の年月）
   const expectedItemCount = items.length
@@ -216,29 +203,150 @@ export default function AdjustmentsTab() {
     const key = `${ev.evaluator_id}_${ev.evaluated_id}`
     pairCount.set(key, (pairCount.get(key) ?? 0) + 1)
   })
-  const notSubmittedByTeam: Record<string, string[]> = {}
-  const incompleteByTeam: Record<string, { evaluatorName: string; missing: string[] }[]> = {}
+  const submittedEvaluatorIdsByTeam: Record<string, Set<number>> = {}
   Object.keys(teamMembersByTeam).forEach(team => {
-    const teamMembersList = teamMembersByTeam[team]
-    const evaluatorIds = new Set(teamMembersList.map(m => m.id))
-    const submittedEvaluatorIds = new Set(
+    submittedEvaluatorIdsByTeam[team] = new Set(
       evaluationsForPeriod.filter(ev => ev.evaluated_team === team).map(ev => ev.evaluator_id)
     )
-    const notSubmitted = teamMembersList.filter(m => !submittedEvaluatorIds.has(m.id)).map(m => m.name)
-    if (notSubmitted.length > 0) notSubmittedByTeam[team] = notSubmitted
+  })
+
+  /** チーム×記入者 → 未入力の被評価者名一覧（全未提出ならチーム全員） */
+  const missingEvaluatedByEvaluator: Record<string, Record<string, string[]>> = {}
+  /** チーム×記入者 → 入力完了している被評価者名一覧 */
+  const filledEvaluatedByEvaluator: Record<string, Record<string, string[]>> = {}
+  /** 未入力がある記入者名（チームごと） */
+  const incompleteEvaluatorNamesByTeam: Record<string, Set<string>> = {}
+  /** 入力済の被評価者が1人以上いる記入者名（チームごと） */
+  const hasFilledEvaluatorNamesByTeam: Record<string, Set<string>> = {}
+
+  const notSubmittedByTeam: Record<string, string[]> = {}
+  const incompleteByTeam: Record<string, { evaluatorName: string; missing: string[] }[]> = {}
+
+  Object.keys(teamMembersByTeam).forEach(team => {
+    if (filterTeam && team !== filterTeam) return
+    const teamMembersList = teamMembersByTeam[team]
+    const submittedEvaluatorIds = submittedEvaluatorIdsByTeam[team] ?? new Set()
+    incompleteEvaluatorNamesByTeam[team] = new Set()
+    hasFilledEvaluatorNamesByTeam[team] = new Set()
+    missingEvaluatedByEvaluator[team] = {}
+    filledEvaluatedByEvaluator[team] = {}
+
+    const notSubmitted: string[] = []
     const incomplete: { evaluatorName: string; missing: string[] }[] = []
+
     teamMembersList.forEach(evaluator => {
-      if (!submittedEvaluatorIds.has(evaluator.id)) return
+      if (filterEvaluator && evaluator.name !== filterEvaluator) return
+
       const missing: string[] = []
+      const filled: string[] = []
       teamMembersList.forEach(evaluated => {
         const key = `${evaluator.id}_${evaluated.id}`
         const count = pairCount.get(key) ?? 0
         if (count < expectedItemCount) missing.push(evaluated.name)
+        else filled.push(evaluated.name)
       })
-      if (missing.length > 0) incomplete.push({ evaluatorName: evaluator.name, missing })
+
+      if (filled.length > 0) {
+        hasFilledEvaluatorNamesByTeam[team].add(evaluator.name)
+        filledEvaluatedByEvaluator[team][evaluator.name] = filled
+      }
+
+      if (missing.length > 0) {
+        incompleteEvaluatorNamesByTeam[team].add(evaluator.name)
+        missingEvaluatedByEvaluator[team][evaluator.name] = missing
+        if (!submittedEvaluatorIds.has(evaluator.id)) {
+          notSubmitted.push(evaluator.name)
+        } else {
+          incomplete.push({ evaluatorName: evaluator.name, missing })
+        }
+      }
     })
+
+    if (notSubmitted.length > 0) notSubmittedByTeam[team] = notSubmitted
     if (incomplete.length > 0) incompleteByTeam[team] = incomplete
   })
+
+  // 記入者候補（チーム絞り込み後のメンバー＋評価データ上の名前）
+  const evaluatorOptions = (() => {
+    const names = new Set<string>()
+    members.forEach(m => {
+      if (!m.team) return
+      if (filterTeam && m.team !== filterTeam) return
+      names.add(m.name)
+    })
+    evaluationsForPeriod.forEach(ev => {
+      if (filterTeam && ev.evaluated_team !== filterTeam) return
+      names.add(ev.evaluator_name)
+    })
+    return [...names].sort()
+  })()
+
+  const filteredEvals = evaluationsForPeriod.filter(ev => {
+    if (filterTeam && ev.evaluated_team !== filterTeam) return false
+    if (filterEvaluator && ev.evaluator_name !== filterEvaluator) return false
+    const team = ev.evaluated_team
+    if (filterInputStatus === 'filled') {
+      return hasFilledEvaluatorNamesByTeam[team]?.has(ev.evaluator_name) === true
+    }
+    if (filterInputStatus === 'missing') {
+      return incompleteEvaluatorNamesByTeam[team]?.has(ev.evaluator_name) === true
+    }
+    return true
+  })
+
+  // データを整形
+  const byTeam: Record<string, Record<string, Record<string, Record<number, Evaluation>>>> = {}
+  filteredEvals.forEach(ev => {
+    const team = ev.evaluated_team
+    if (!byTeam[team]) byTeam[team] = {}
+    if (!byTeam[team][ev.evaluator_name]) byTeam[team][ev.evaluator_name] = {}
+    if (!byTeam[team][ev.evaluator_name][ev.evaluated_name]) {
+      byTeam[team][ev.evaluator_name][ev.evaluated_name] = {}
+    }
+    byTeam[team][ev.evaluator_name][ev.evaluated_name][ev.item_id] = ev
+  })
+
+  // 未入力のみ: 評価データが無い記入者も表に出す（未入力箇所を見せる）
+  if (filterInputStatus === 'missing') {
+    Object.keys(incompleteEvaluatorNamesByTeam).forEach(team => {
+      if (!byTeam[team]) byTeam[team] = {}
+      incompleteEvaluatorNamesByTeam[team].forEach(evaluatorName => {
+        if (!byTeam[team][evaluatorName]) byTeam[team][evaluatorName] = {}
+        const missingNames = missingEvaluatedByEvaluator[team]?.[evaluatorName] || []
+        missingNames.forEach(evaluatedName => {
+          if (!byTeam[team][evaluatorName][evaluatedName]) {
+            byTeam[team][evaluatorName][evaluatedName] = {}
+          }
+        })
+      })
+    })
+  }
+
+  // 未入力のみ / 入力済のみ: 該当する被評価者行だけ残す
+  if (filterInputStatus === 'missing' || filterInputStatus === 'filled') {
+    const targetMap =
+      filterInputStatus === 'missing' ? missingEvaluatedByEvaluator : filledEvaluatedByEvaluator
+    Object.keys(byTeam).forEach(team => {
+      Object.keys(byTeam[team]).forEach(evaluatorName => {
+        const keepSet = new Set(targetMap[team]?.[evaluatorName] || [])
+        Object.keys(byTeam[team][evaluatorName]).forEach(evaluatedName => {
+          if (!keepSet.has(evaluatedName)) {
+            delete byTeam[team][evaluatorName][evaluatedName]
+          }
+        })
+        if (Object.keys(byTeam[team][evaluatorName]).length === 0) {
+          delete byTeam[team][evaluatorName]
+        }
+      })
+      if (Object.keys(byTeam[team]).length === 0) {
+        delete byTeam[team]
+      }
+    })
+  }
+
+  const showIncompleteBanner =
+    filterInputStatus !== 'filled' &&
+    (Object.keys(notSubmittedByTeam).length > 0 || Object.keys(incompleteByTeam).length > 0)
 
   return (
     <div className="bg-white rounded-lg shadow p-6">
@@ -320,23 +428,53 @@ export default function AdjustmentsTab() {
           評価データがありません。
         </div>
       )}
-      <div className="flex items-center space-x-3 mb-4">
-        <label className="text-sm font-medium text-gray-700">
-          <i className="fas fa-filter mr-2"></i>評価者で絞り込み:
-        </label>
-        <select
-          value={filterEvaluator}
-          onChange={(e) => setFilterEvaluator(e.target.value)}
-          className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-        >
-          <option value="">全員</option>
-          {evaluators.map(name => (
-            <option key={name} value={name}>{name}</option>
-          ))}
-        </select>
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <div>
+          <label className="block text-xs text-gray-500 mb-1">チーム</label>
+          <select
+            value={filterTeam}
+            onChange={(e) => {
+              setFilterTeam(e.target.value)
+              setFilterEvaluator('')
+            }}
+            className="px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
+          >
+            <option value="">全て</option>
+            {teams.map(t => (
+              <option key={t} value={t}>
+                チーム{t}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs text-gray-500 mb-1">記入者</label>
+          <select
+            value={filterEvaluator}
+            onChange={(e) => setFilterEvaluator(e.target.value)}
+            className="px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
+          >
+            <option value="">全員</option>
+            {evaluatorOptions.map(name => (
+              <option key={name} value={name}>{name}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs text-gray-500 mb-1">入力の有無</label>
+          <select
+            value={filterInputStatus}
+            onChange={(e) => setFilterInputStatus(e.target.value as 'all' | 'filled' | 'missing')}
+            className="px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
+          >
+            <option value="all">全て</option>
+            <option value="filled">入力済のみ</option>
+            <option value="missing">未入力のみ</option>
+          </select>
+        </div>
       </div>
 
-      {selectedYearMonth && (Object.keys(notSubmittedByTeam).length > 0 || Object.keys(incompleteByTeam).length > 0) && (
+      {selectedYearMonth && showIncompleteBanner && (
         <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-lg">
           <h3 className="text-sm font-bold text-amber-900 mb-3">
             <i className="fas fa-exclamation-triangle mr-2"></i>未評価者（{selectedYearMonth}）
@@ -372,7 +510,17 @@ export default function AdjustmentsTab() {
             {Object.keys(byTeam[team]).sort().map(evaluatorName => (
               <div key={evaluatorName} className="mb-6">
                 <h4 className="text-md font-semibold text-gray-700 mb-2 pl-2 border-l-4 border-green-500">
-                  <i className="fas fa-user mr-2"></i>評価者: {evaluatorName}
+                  <i className="fas fa-user mr-2"></i>記入者: {evaluatorName}
+                  {filterInputStatus === 'missing' && (
+                    <span className="ml-2 text-xs font-normal text-amber-700">
+                      （未入力箇所のみ表示）
+                    </span>
+                  )}
+                  {filterInputStatus === 'filled' && (
+                    <span className="ml-2 text-xs font-normal text-green-700">
+                      （入力済箇所のみ表示）
+                    </span>
+                  )}
                 </h4>
                 <div className="overflow-x-auto -mx-3 sm:mx-0 px-3 sm:px-0" style={{ WebkitOverflowScrolling: 'touch' }}>
                   <table className="min-w-full border-collapse border border-gray-300">
@@ -400,7 +548,12 @@ export default function AdjustmentsTab() {
                             {items.map(item => {
                               const evaluation = member[item.id]
                               return (
-                                <td key={item.id} className="border border-gray-300 bg-white px-1 sm:px-2 py-1.5 sm:py-2 text-center">
+                                <td
+                                  key={item.id}
+                                  className={`border border-gray-300 px-1 sm:px-2 py-1.5 sm:py-2 text-center ${
+                                    evaluation ? 'bg-white' : 'bg-amber-50'
+                                  }`}
+                                >
                                   {evaluation ? (
                                     <input
                                       type="number"
@@ -423,7 +576,7 @@ export default function AdjustmentsTab() {
                                       className="evaluation-input w-12 sm:w-16 px-1 sm:px-2 py-1.5 sm:py-2 border-2 border-gray-300 rounded text-center text-base sm:text-lg font-semibold focus:ring-2 focus:ring-blue-500 focus:border-blue-500 touch-manipulation"
                                     />
                                   ) : (
-                                    <span className="text-gray-400 text-sm">-</span>
+                                    <span className="text-amber-700 text-sm font-medium">未入力</span>
                                   )}
                                 </td>
                               )
@@ -439,7 +592,13 @@ export default function AdjustmentsTab() {
           </div>
         ))}
         {Object.keys(byTeam).length === 0 && (
-          <p className="text-gray-400 text-center py-8">評価データがありません</p>
+          <p className="text-gray-400 text-center py-8">
+            {filterInputStatus === 'missing'
+              ? '未入力の箇所はありません'
+              : filterInputStatus === 'filled'
+                ? '入力済の箇所はありません'
+                : '評価データがありません'}
+          </p>
         )}
       </div>
     </div>

@@ -2,13 +2,14 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireAuth } from '@/lib/auth'
 import { getAdjustedYearMonths } from '@/lib/adjusted-year-months'
+import { getPickupItem } from '@/lib/pickup-item'
 
 export async function GET() {
   try {
     const currentUser = await requireAuth()
 
     // 互いに依存しないクエリを並列で取得（旧実装は直列 6 回往復 → 1 フェーズに集約）
-    const [adjustedMonthsList, periods, othersData, selfData, items, adjustments] = await Promise.all([
+    const [adjustedMonthsList, periods, othersData, selfData, items, adjustments, pickupItem] = await Promise.all([
       getAdjustedYearMonths(),
       prisma.evaluation.findMany({
         where: {
@@ -55,6 +56,7 @@ export async function GET() {
       prisma.othersScoreAdjustment
         .findMany({ where: { memberId: currentUser.id } })
         .catch(() => [] as { yearMonth: string; itemId: number; adjustedScore: number }[]),
+      getPickupItem(),
     ])
 
     const adjustedSet = new Set(adjustedMonthsList)
@@ -63,6 +65,7 @@ export async function GET() {
       return NextResponse.json({
         periods: [],
         monthlyData: [],
+        pickup_item: pickupItem,
         message: '表示できる推移データがありません。',
       })
     }
@@ -112,6 +115,7 @@ export async function GET() {
     return NextResponse.json({
       periods: yearMonths.map(ym => ({ year_month: ym })),
       monthlyData,
+      pickup_item: pickupItem,
     })
   } catch (error: any) {
     if (error.message === '認証が必要です') {
