@@ -6,15 +6,69 @@ import { downloadCsv } from '@/lib/csv'
 
 Chart.register(...registerables)
 
-/** React Strict Mode でも安全に Chart を作り直す */
+/** 既存 Chart を破棄して作り直す */
 function createChart(
   canvas: HTMLCanvasElement,
   config: ConstructorParameters<typeof Chart>[1]
 ): Chart {
   const existing = Chart.getChart(canvas)
   if (existing) existing.destroy()
-  // Chart.js のジェネリクス推論が厳しすぎるため、生成時のみ緩める
   return new Chart(canvas, config as never)
+}
+
+/** コンテナサイズが確定してから Chart を作る（0サイズ描画・Strict Mode 対策） */
+function mountChartWhenReady(opts: {
+  container: HTMLElement | null
+  canvas: HTMLCanvasElement | null
+  create: () => Chart | null
+  instanceRef: { current: Chart | null }
+}): () => void {
+  const { container, canvas, create, instanceRef } = opts
+  if (!container || !canvas) return () => {}
+
+  let cancelled = false
+  let ro: ResizeObserver | null = null
+
+  const tryCreate = () => {
+    if (cancelled || !canvas.isConnected) return
+    const rect = container.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    const chart = create()
+    if (!chart) return
+    instanceRef.current = chart
+    requestAnimationFrame(() => {
+      if (!cancelled) chart.resize()
+    })
+  }
+
+  const rect = container.getBoundingClientRect()
+  if (rect.width > 0 && rect.height > 0) {
+    tryCreate()
+  } else {
+    requestAnimationFrame(tryCreate)
+  }
+
+  ro = new ResizeObserver(() => {
+    if (cancelled) return
+    if (instanceRef.current) {
+      instanceRef.current.resize()
+    } else {
+      tryCreate()
+    }
+  })
+  ro.observe(container)
+
+  return () => {
+    cancelled = true
+    ro?.disconnect()
+    if (instanceRef.current) {
+      instanceRef.current.destroy()
+      instanceRef.current = null
+    } else if (canvas) {
+      const existing = Chart.getChart(canvas)
+      if (existing) existing.destroy()
+    }
+  }
 }
 
 const PERIOD_RANGE_OPTIONS = [
@@ -75,8 +129,11 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
     return monthlyData.filter(d => set.has(d.year_month))
   }, [monthlyData, filteredPeriods])
   const avgChartRef = useRef<HTMLCanvasElement>(null)
+  const avgChartContainerRef = useRef<HTMLDivElement>(null)
   const pickupChartRef = useRef<HTMLCanvasElement>(null)
+  const pickupChartContainerRef = useRef<HTMLDivElement>(null)
   const itemsChartRef = useRef<HTMLCanvasElement>(null)
+  const itemsChartContainerRef = useRef<HTMLDivElement>(null)
   const itemsChartSectionRef = useRef<HTMLDivElement>(null)
   const detailTableRef = useRef<HTMLDivElement>(null)
   const avgChartInstance = useRef<Chart | null>(null)
@@ -109,8 +166,6 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
   // 総合平均グラフ
   useEffect(() => {
     if (filteredPeriods.length === 0 || filteredMonthlyData.length === 0) return
-    const canvas = avgChartRef.current
-    if (!canvas) return
 
     const itemMap: Record<number, { othersMonths: Record<string, string>; selfMonths: Record<string, string> }> = {}
     filteredMonthlyData.forEach(data => {
@@ -134,84 +189,86 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
       return withData.reduce((sum, item) => sum + parseFloat(item.selfMonths[p.year_month]), 0) / withData.length
     })
 
-    const chart = createChart(canvas, {
-      type: 'line',
-      data: {
-        labels,
-        datasets: [
-          {
-            label: '他者評価の平均',
-            data: othersAvg,
-            borderColor: 'rgb(59, 130, 246)',
-            backgroundColor: 'rgba(59, 130, 246, 0.1)',
-            borderWidth: 3,
-            pointBackgroundColor: 'rgb(59, 130, 246)',
-            pointBorderColor: '#fff',
-            pointBorderWidth: 2,
-            pointRadius: 6,
-            pointHoverRadius: 8,
-            tension: 0.3,
-            fill: true,
-            spanGaps: true,
+    if (loading) return
+
+    return mountChartWhenReady({
+      container: avgChartContainerRef.current,
+      canvas: avgChartRef.current,
+      instanceRef: avgChartInstance,
+      create: () => {
+        if (!avgChartRef.current) return null
+        return createChart(avgChartRef.current, {
+          type: 'line',
+          data: {
+            labels,
+            datasets: [
+              {
+                label: '他者評価の平均',
+                data: othersAvg,
+                borderColor: 'rgb(59, 130, 246)',
+                backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                borderWidth: 3,
+                pointBackgroundColor: 'rgb(59, 130, 246)',
+                pointBorderColor: '#fff',
+                pointBorderWidth: 2,
+                pointRadius: 6,
+                pointHoverRadius: 8,
+                tension: 0.3,
+                fill: true,
+                spanGaps: true,
+              },
+              {
+                label: '自己評価の平均',
+                data: selfAvg,
+                borderColor: 'rgb(168, 85, 247)',
+                backgroundColor: 'rgba(168, 85, 247, 0.1)',
+                borderWidth: 3,
+                pointBackgroundColor: 'rgb(168, 85, 247)',
+                pointBorderColor: '#fff',
+                pointBorderWidth: 2,
+                pointRadius: 6,
+                pointHoverRadius: 8,
+                tension: 0.3,
+                fill: true,
+                spanGaps: true,
+              },
+            ],
           },
-          {
-            label: '自己評価の平均',
-            data: selfAvg,
-            borderColor: 'rgb(168, 85, 247)',
-            backgroundColor: 'rgba(168, 85, 247, 0.1)',
-            borderWidth: 3,
-            pointBackgroundColor: 'rgb(168, 85, 247)',
-            pointBorderColor: '#fff',
-            pointBorderWidth: 2,
-            pointRadius: 6,
-            pointHoverRadius: 8,
-            tension: 0.3,
-            fill: true,
-            spanGaps: true,
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: false,
-        plugins: {
-          legend: { display: true, position: 'top' },
-          tooltip: {
-            callbacks: {
-              label: (ctx) =>
-                `${ctx.dataset.label}: ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(1) : '-'}点`,
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            plugins: {
+              legend: { display: true, position: 'top' },
+              tooltip: {
+                callbacks: {
+                  label: (ctx) =>
+                    `${ctx.dataset.label}: ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(1) : '-'}点`,
+                },
+              },
+            },
+            scales: {
+              y: {
+                beginAtZero: true,
+                max: 10,
+                ticks: { stepSize: 1 },
+                title: { display: true, text: '評価点（10点満点）' },
+              },
+              x: {
+                title: { display: true, text: '年月' },
+                ticks: { maxRotation: 45, minRotation: 35, maxTicksLimit: 12, font: { size: 11 } },
+              },
             },
           },
-        },
-        scales: {
-          y: {
-            beginAtZero: true,
-            max: 10,
-            ticks: { stepSize: 1 },
-            title: { display: true, text: '評価点（10点満点）' },
-          },
-          x: {
-            title: { display: true, text: '年月' },
-            ticks: { maxRotation: 45, minRotation: 35, maxTicksLimit: 12, font: { size: 11 } },
-          },
-        },
+        })
       },
     })
-    avgChartInstance.current = chart
-    requestAnimationFrame(() => chart.resize())
-
-    return () => {
-      chart.destroy()
-      if (avgChartInstance.current === chart) avgChartInstance.current = null
-    }
-  }, [filteredPeriods, filteredMonthlyData])
+  }, [filteredPeriods, filteredMonthlyData, loading])
 
   // 項目別推移グラフ
   useEffect(() => {
     if (filteredPeriods.length === 0 || filteredMonthlyData.length === 0) return
-    const canvas = itemsChartRef.current
-    if (!canvas) return
+    if (loading) return
 
     const itemMap: Record<number, { id: number; major: string; minor: string; othersMonths: Record<string, string> }> = {}
     filteredMonthlyData.forEach(data => {
@@ -239,73 +296,71 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
       'rgb(20, 184, 166)',
     ]
 
-    const chart = createChart(canvas, {
-      type: 'line',
-      data: {
-        labels,
-        datasets: itemsToShow.map((item, i) => ({
-          label: `${item.major} - ${item.minor}`.slice(0, 20),
-          data: order.map(p =>
-            item.othersMonths[p.year_month] ? parseFloat(item.othersMonths[p.year_month]) : null
-          ),
-          borderColor: colors[i % colors.length],
-          backgroundColor: colors[i % colors.length].replace('rgb', 'rgba').replace(')', ', 0.1)'),
-          borderWidth: 2,
-          pointRadius: 4,
-          pointHoverRadius: 6,
-          tension: 0.3,
-          spanGaps: true,
-        })),
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: false,
-        plugins: {
-          legend: { display: true, position: 'top' },
-          tooltip: {
-            callbacks: {
-              label: (ctx) =>
-                `${ctx.dataset.label}: ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(1) : '-'}点`,
+    return mountChartWhenReady({
+      container: itemsChartContainerRef.current,
+      canvas: itemsChartRef.current,
+      instanceRef: itemsChartInstance,
+      create: () => {
+        if (!itemsChartRef.current) return null
+        return createChart(itemsChartRef.current, {
+          type: 'line',
+          data: {
+            labels,
+            datasets: itemsToShow.map((item, i) => ({
+              label: `${item.major} - ${item.minor}`.slice(0, 20),
+              data: order.map(p =>
+                item.othersMonths[p.year_month] ? parseFloat(item.othersMonths[p.year_month]) : null
+              ),
+              borderColor: colors[i % colors.length],
+              backgroundColor: colors[i % colors.length].replace('rgb', 'rgba').replace(')', ', 0.1)'),
+              borderWidth: 2,
+              pointRadius: 4,
+              pointHoverRadius: 6,
+              tension: 0.3,
+              spanGaps: true,
+            })),
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            plugins: {
+              legend: { display: true, position: 'top' },
+              tooltip: {
+                callbacks: {
+                  label: (ctx) =>
+                    `${ctx.dataset.label}: ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(1) : '-'}点`,
+                },
+              },
+            },
+            scales: {
+              y: {
+                beginAtZero: true,
+                max: 10,
+                ticks: { stepSize: 1 },
+                title: { display: true, text: '評価点（10点満点）' },
+              },
+              x: {
+                title: { display: true, text: '年月' },
+                ticks: { maxRotation: 45, minRotation: 35, maxTicksLimit: 12, font: { size: 11 } },
+              },
             },
           },
-        },
-        scales: {
-          y: {
-            beginAtZero: true,
-            max: 10,
-            ticks: { stepSize: 1 },
-            title: { display: true, text: '評価点（10点満点）' },
-          },
-          x: {
-            title: { display: true, text: '年月' },
-            ticks: { maxRotation: 45, minRotation: 35, maxTicksLimit: 12, font: { size: 11 } },
-          },
-        },
+        })
       },
     })
-    itemsChartInstance.current = chart
-    requestAnimationFrame(() => chart.resize())
-
-    return () => {
-      chart.destroy()
-      if (itemsChartInstance.current === chart) itemsChartInstance.current = null
-    }
-  }, [filteredPeriods, filteredMonthlyData, selectedMinorItemId])
+  }, [filteredPeriods, filteredMonthlyData, selectedMinorItemId, loading])
 
   // ピックアップ項目の推移グラフ
   useEffect(() => {
     if (!pickupItem || filteredPeriods.length === 0) {
-      if (pickupChartRef.current) {
-        const existing = Chart.getChart(pickupChartRef.current)
-        if (existing) existing.destroy()
+      if (pickupChartInstance.current) {
+        pickupChartInstance.current.destroy()
+        pickupChartInstance.current = null
       }
-      pickupChartInstance.current = null
       return
     }
-
-    const canvas = pickupChartRef.current
-    if (!canvas) return
+    if (loading) return
 
     const order = [...filteredPeriods].reverse()
     const labels = order.map(p => p.year_month)
@@ -322,78 +377,79 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
       return row?.self_score ?? null
     })
 
-    const chart = createChart(canvas, {
-      type: 'line',
-      data: {
-        labels,
-        datasets: [
-          {
-            label: '他者評価',
-            data: othersScores,
-            borderColor: 'rgb(217, 119, 6)',
-            backgroundColor: 'rgba(217, 119, 6, 0.1)',
-            borderWidth: 3,
-            pointBackgroundColor: 'rgb(217, 119, 6)',
-            pointBorderColor: '#fff',
-            pointBorderWidth: 2,
-            pointRadius: 6,
-            pointHoverRadius: 8,
-            tension: 0.3,
-            fill: true,
-            spanGaps: true,
+    return mountChartWhenReady({
+      container: pickupChartContainerRef.current,
+      canvas: pickupChartRef.current,
+      instanceRef: pickupChartInstance,
+      create: () => {
+        if (!pickupChartRef.current) return null
+        return createChart(pickupChartRef.current, {
+          type: 'line',
+          data: {
+            labels,
+            datasets: [
+              {
+                label: '他者評価',
+                data: othersScores,
+                borderColor: 'rgb(217, 119, 6)',
+                backgroundColor: 'rgba(217, 119, 6, 0.1)',
+                borderWidth: 3,
+                pointBackgroundColor: 'rgb(217, 119, 6)',
+                pointBorderColor: '#fff',
+                pointBorderWidth: 2,
+                pointRadius: 6,
+                pointHoverRadius: 8,
+                tension: 0.3,
+                fill: true,
+                spanGaps: true,
+              },
+              {
+                label: '自己評価',
+                data: selfScores,
+                borderColor: 'rgb(168, 85, 247)',
+                backgroundColor: 'rgba(168, 85, 247, 0.08)',
+                borderWidth: 2,
+                pointBackgroundColor: 'rgb(168, 85, 247)',
+                pointBorderColor: '#fff',
+                pointBorderWidth: 2,
+                pointRadius: 5,
+                pointHoverRadius: 7,
+                tension: 0.3,
+                fill: false,
+                spanGaps: true,
+              },
+            ],
           },
-          {
-            label: '自己評価',
-            data: selfScores,
-            borderColor: 'rgb(168, 85, 247)',
-            backgroundColor: 'rgba(168, 85, 247, 0.08)',
-            borderWidth: 2,
-            pointBackgroundColor: 'rgb(168, 85, 247)',
-            pointBorderColor: '#fff',
-            pointBorderWidth: 2,
-            pointRadius: 5,
-            pointHoverRadius: 7,
-            tension: 0.3,
-            fill: false,
-            spanGaps: true,
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: false,
-        plugins: {
-          legend: { display: true, position: 'top' },
-          tooltip: {
-            callbacks: {
-              label: (ctx) =>
-                `${ctx.dataset.label}: ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(1) : '-'}点`,
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            plugins: {
+              legend: { display: true, position: 'top' },
+              tooltip: {
+                callbacks: {
+                  label: (ctx) =>
+                    `${ctx.dataset.label}: ${ctx.parsed.y != null ? ctx.parsed.y.toFixed(1) : '-'}点`,
+                },
+              },
+            },
+            scales: {
+              y: {
+                beginAtZero: true,
+                max: 10,
+                ticks: { stepSize: 1 },
+                title: { display: true, text: '評価点（10点満点）' },
+              },
+              x: {
+                title: { display: true, text: '年月' },
+                ticks: { maxRotation: 45, minRotation: 35, maxTicksLimit: 12, font: { size: 11 } },
+              },
             },
           },
-        },
-        scales: {
-          y: {
-            beginAtZero: true,
-            max: 10,
-            ticks: { stepSize: 1 },
-            title: { display: true, text: '評価点（10点満点）' },
-          },
-          x: {
-            title: { display: true, text: '年月' },
-            ticks: { maxRotation: 45, minRotation: 35, maxTicksLimit: 12, font: { size: 11 } },
-          },
-        },
+        })
       },
     })
-    pickupChartInstance.current = chart
-    requestAnimationFrame(() => chart.resize())
-
-    return () => {
-      chart.destroy()
-      if (pickupChartInstance.current === chart) pickupChartInstance.current = null
-    }
-  }, [pickupItem, filteredPeriods, filteredMonthlyData])
+  }, [pickupItem, filteredPeriods, filteredMonthlyData, loading])
 
   async function loadActionPlan() {
     try {
@@ -440,6 +496,9 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
         setPickupConfirmedAt(null)
         setGoalAchieved(null)
       }
+      // loading を先に下ろす。await の前に periods だけ入ると canvas 未マウントのまま
+      // グラフ effect が走り、その後 loading=false でも deps 不変で再生成されない。
+      setLoading(false)
       if (!isAdmin && confirmed) {
         await loadActionPlan()
       } else {
@@ -448,7 +507,6 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
       }
     } catch (error) {
       console.error('Failed to load monthly data:', error)
-    } finally {
       setLoading(false)
     }
   }
@@ -853,8 +911,11 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
               <div className="mt-3 text-sm sm:text-base">{renderScoreDiff(pickupSelfDiff)}</div>
             </div>
           </div>
-          <div className={`bg-white border rounded-lg p-3 sm:p-4 h-[240px] sm:h-[280px] min-h-[180px] ${pickupInnerBorderClass}`}>
-            <canvas ref={pickupChartRef} />
+          <div
+            ref={pickupChartContainerRef}
+            className={`bg-white border rounded-lg p-3 sm:p-4 h-[240px] sm:h-[280px] min-h-[180px] w-full min-w-0 relative ${pickupInnerBorderClass}`}
+          >
+            <canvas ref={pickupChartRef} className="block" />
           </div>
         </div>
       )}
@@ -908,8 +969,11 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
         <h3 className="text-base sm:text-lg font-bold text-gray-700 mb-3 sm:mb-4">
           <i className="fas fa-chart-line mr-2"></i>総合平均の推移
         </h3>
-        <div className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4 h-[260px] sm:h-[300px] min-h-[200px]">
-          <canvas ref={avgChartRef} />
+        <div
+          ref={avgChartContainerRef}
+          className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4 h-[260px] sm:h-[300px] min-h-[200px] w-full min-w-0 relative"
+        >
+          <canvas ref={avgChartRef} className="block" />
         </div>
       </div>
 
@@ -974,8 +1038,11 @@ export default function MonthlyTab({ isAdmin = false }: MonthlyTabProps) {
             </button>
           </div>
         </div>
-        <div className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4 h-[320px] sm:h-[400px] min-h-[240px]">
-          <canvas ref={itemsChartRef} />
+        <div
+          ref={itemsChartContainerRef}
+          className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4 h-[320px] sm:h-[400px] min-h-[240px] w-full min-w-0 relative"
+        >
+          <canvas ref={itemsChartRef} className="block" />
         </div>
       </div>
 
